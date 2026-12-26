@@ -1,0 +1,7 @@
+/// Game controller state, deadzones, button edges and pad selection. No system access and no FFI:
+/// the operating system side is `pad.native`, behind the `pad.Source` service.
+Package {
+    name: "pad"
+    version: "0.1.0"
+    caps: []
+}

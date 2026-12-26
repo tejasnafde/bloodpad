@@ -1,0 +1,91 @@
+/// Turns raw stick and trigger readings into values a game can use.
+namespace pad
+
+/// How stick travel maps to output, after the deadzone. Every curve keeps 0 at 0 and 1 at 1.
+@derive(Copy, Eq, Show)
+pub enum Curve {
+    /// Output equals travel.
+    Linear,
+    /// Travel squared: finer control near the centre.
+    Squared,
+    /// Travel cubed: finer still.
+    Cubed,
+    /// A blend of linear and cubed. 0 is linear and 1 is cubed; flight games often use 0.3 to 0.6.
+    Expo { amount: f32 },
+}
+
+/// Maps `travel` through the curve. `travel` is limited to 0 to 1 first.
+pub fn Curve.apply(c: Curve, travel: f32) -> f32 {
+    let t = unit(travel)
+    match c {
+        .Linear => t,
+        .Squared => t * t,
+        .Cubed => t * t * t,
+        .Expo { amount } => {
+            let k = unit(amount)
+            (1.0 - k) * t + k * t * t * t
+        }
+    }
+}
+
+/// Deadzones and curves for one pad. The defaults suit most pads.
+@derive(Copy, Eq, Show)
+pub struct Tuning {
+    /// Left stick travel that counts as centred.
+    pub left_inner: f32 = 0.15
+    /// Right stick travel that counts as centred.
+    pub right_inner: f32 = 0.15
+    /// Stick travel that counts as fully pushed. Below 1, because many sticks never reach 1.
+    pub outer: f32 = 0.95
+    pub left_curve: Curve = .Linear
+    pub right_curve: Curve = .Linear
+    /// Trigger travel that counts as released.
+    pub trigger_inner: f32 = 0.05
+    /// Tuned trigger value at which the trigger counts as a pressed button.
+    pub trigger_press: f32 = 0.5
+    /// Tuned trigger value below which a pressed trigger counts as released again. Keeping it under
+    /// `trigger_press` stops a finger resting on the edge from firing many presses.
+    pub trigger_release: f32 = 0.4
+}
+
+/// `v` limited to 0 to 1. Not a number becomes 0.
+priv fn unit(v: f32) -> f32 {
+    if v > 1.0 { 1.0 } else if v > 0.0 { v } else { 0.0 }
+}
+
+/// Where `v` lies between `inner` and `outer`, from 0 to 1.
+priv fn between(v: f32, inner: f32, outer: f32) -> f32 {
+    if v > inner {
+        // An empty or reversed range acts as an on or off switch.
+        if outer > inner { unit((v - inner) / (outer - inner)) } else { 1.0 }
+    } else { 0.0 }
+}
+
+/// Applies a radial deadzone and a curve. The direction is kept and only the length changes, so the
+/// stick does not snap to the axes and diagonals are no faster. The result is never longer than 1.
+pub fn shape_stick(s: Stick, inner: f32, outer: f32, curve: Curve) -> Stick {
+    let length = s.length()
+    let wanted = curve.apply(between(length, inner, outer))
+    if wanted > 0.0 && length > 0.0 {
+        Stick { x: s.x / length * wanted, y: s.y / length * wanted }
+    } else { Stick {} }
+}
+
+/// Applies `t` to a raw reading. `held` is the buttons from the previous frame, which the trigger
+/// buttons need to tell a press from a release.
+pub fn Tuning.apply(t: Tuning, raw: PadState, held: Buttons) -> PadState {
+    let left_trigger = between(raw.left_trigger, t.trigger_inner, 1.0)
+    let right_trigger = between(raw.right_trigger, t.trigger_inner, 1.0)
+    let buttons = raw.buttons
+        .with(.LeftTrigger, trigger_down(t, left_trigger, held.has(.LeftTrigger)))
+        .with(.RightTrigger, trigger_down(t, right_trigger, held.has(.RightTrigger)))
+    PadState {
+        left: shape_stick(raw.left, t.left_inner, t.outer, t.left_curve)
+        right: shape_stick(raw.right, t.right_inner, t.outer, t.right_curve)
+        left_trigger, right_trigger, buttons
+    }
+}
+
+priv fn trigger_down(t: Tuning, v: f32, was_down: bool) -> bool {
+    if was_down { v >= t.trigger_release } else { v >= t.trigger_press }
+}

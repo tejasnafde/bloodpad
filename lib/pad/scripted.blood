@@ -1,0 +1,61 @@
+/// A `Source` that needs no hardware: it replays scripted readings and records rumble.
+namespace pad
+
+/// One rumble request that reached the backend.
+@derive(Copy, Eq, Show)
+pub struct RumbleCall { pub id: u32, pub strong: f32, pub weak: f32, pub ms: u32 }
+
+/// What a test can ask a `Scripted` source afterwards.
+pub service Script {
+    /// Every rumble request so far, oldest first.
+    fn rumbles() -> Vec<RumbleCall>;
+    /// How many times `Source.poll` ran.
+    fn polls() -> u64;
+}
+
+priv struct ScriptState { frames: Vec<Vec<RawPad>>, polls: u64, rumbles: Vec<RumbleCall> }
+
+/// The frame that the most recent poll returned.
+priv fn ScriptState.at(s: ScriptState) -> u64 {
+    std.num.min(std.num.max(s.polls, 1), std.num.max(s.frames.len(), 1)) - 1
+}
+
+/// Replays `frames`, one for each poll, and then repeats the last one. A pad that is missing from a
+/// frame is disconnected in it. An empty script means that no pad is ever connected.
+pub layer Scripted(move frames: Vec<Vec<RawPad>>): Source, Script {
+    let state: std.sync.Shared<std.sync.Mutex<ScriptState>> = script_start(move frames)
+    defer script_end(move state)
+    fn poll(mut out: Vec<RawPad>) {
+        out.clear()
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.polls += 1
+            let at = s.at()
+            if at < s.frames.len() { for p in s.frames[at] { out.push(p) } }
+        }
+    }
+    fn name(id: u32) -> str {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let at = s.at()
+            if at < s.frames.len() {
+                for p in s.frames[at] { if p.id == id { return "Scripted ${p.family.label(.South)} pad $id" } }
+            }
+            ""
+        }
+    }
+    fn rumble(id: u32, strong: f32, weak: f32, ms: u32) -> bool {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.rumbles.push(RumbleCall { id, strong, weak, ms })
+        }
+        true
+    }
+    fn rumbles() -> Vec<RumbleCall> { std.sync.Shared.with_mutex(state) { mut s => s.rumbles.clone() } }
+    fn polls() -> u64 { std.sync.Shared.with_mutex(state) { mut s => s.polls } }
+}
+
+priv fn script_end(move s: std.sync.Shared<std.sync.Mutex<ScriptState>>) {
+    let _ = std.sync.Shared.release_mutex(move s)
+}
+
+priv fn script_start(move frames: Vec<Vec<RawPad>>) -> std.sync.Shared<std.sync.Mutex<ScriptState>> {
+    std.sync.Shared.new_mutex(ScriptState { frames, polls: 0, rumbles: [] })
+}

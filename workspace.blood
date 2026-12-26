@@ -1,0 +1,5 @@
+/// Bloodpad: game controller input, the library and its example.
+Workspace {
+    toolchain: "0.0.23"
+    members: ["lib/*", "examples/*"]
+}

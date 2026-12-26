@@ -1,0 +1,25 @@
+/// Where pad readings come from: the operating system, or a script in a test.
+namespace pad
+
+/// One pad's reading, before any deadzone.
+@derive(Copy, Eq, Show)
+pub struct RawPad {
+    /// Stays the same while the pad is connected.
+    pub id: u32
+    pub family: Family = .Other
+    /// Whether `Source.rumble` can do something on this pad.
+    pub can_rumble: bool = false
+    pub state: PadState = PadState {}
+}
+
+/// A backend. `pad.native.Live` talks to the operating system and `pad.Scripted` replays a list.
+/// Write another layer to feed pads from a recording or a network.
+pub service Source {
+    /// Replaces `out` with one reading per connected pad. Call it once a frame.
+    fn poll(mut out: Vec<RawPad>);
+    /// The pad's product name, or "" when `id` is not connected.
+    fn name(id: u32) -> str;
+    /// Runs the motors for up to `ms` milliseconds, each at 0 to 1. `strong` is the heavy, low motor
+    /// and `weak` the light, high one. Two zeros stop them. False when nothing could be sent.
+    fn rumble(id: u32, strong: f32, weak: f32, ms: u32) -> bool;
+}

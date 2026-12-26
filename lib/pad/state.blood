@@ -1,0 +1,86 @@
+/// The state of one controller, named by position and not by the letters printed on it.
+namespace pad
+
+/// A stick's position. `x` grows to the right and `y` grows upward, each from -1 to 1.
+@derive(Copy, Eq, Show)
+pub struct Stick { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+/// How far the stick is from its centre. A worn or square-gated stick can pass 1.
+pub fn Stick.length(s: Stick) -> f32 { (s.x * s.x + s.y * s.y).sqrt() }
+
+/// One button. The four face buttons are named by where they sit: `South` is A on an Xbox pad,
+/// Cross on a PlayStation pad and B on a Switch Pro pad.
+@derive(Copy, Eq, Show)
+pub enum Button {
+    South, East, West, North,
+    LeftShoulder, RightShoulder,
+    /// The left trigger as a button. `pad.Hub` sets it from the analog value.
+    LeftTrigger,
+    /// The right trigger as a button. `pad.Hub` sets it from the analog value.
+    RightTrigger,
+    /// Pressing the left stick in.
+    LeftStick,
+    /// Pressing the right stick in.
+    RightStick,
+    /// The right middle button: Menu, Options or Plus.
+    Start,
+    /// The left middle button: View, Create or Minus.
+    Select,
+    /// The logo button. Often kept by the system, so never make a game depend on it.
+    Guide,
+    Up, Down, Left, Right,
+}
+
+/// Every button, in bit order.
+pub const ALL_BUTTONS: [Button; 17] = [
+    .South, .East, .West, .North, .LeftShoulder, .RightShoulder, .LeftTrigger, .RightTrigger,
+    .LeftStick, .RightStick, .Start, .Select, .Guide, .Up, .Down, .Left, .Right,
+]
+
+/// The button's bit in `Buttons`.
+pub fn Button.bit(b: Button) -> u32 {
+    match b {
+        .South => 1, .East => 2, .West => 4, .North => 8,
+        .LeftShoulder => 16, .RightShoulder => 32, .LeftTrigger => 64, .RightTrigger => 128,
+        .LeftStick => 256, .RightStick => 512, .Start => 1024, .Select => 2048, .Guide => 4096,
+        .Up => 8192, .Down => 16384, .Left => 32768, .Right => 65536,
+    }
+}
+
+/// A set of buttons.
+@derive(Copy, Eq, Show)
+pub struct Buttons { pub bits: u32 = 0 }
+
+/// The set holding exactly `list`.
+pub fn Buttons.of(list: [Button]) -> Buttons {
+    let set = Buttons {}
+    for b in list { set.bits = set.bits | b.bit() }
+    set
+}
+
+/// Whether `b` is in the set.
+pub fn Buttons.has(s: Buttons, b: Button) -> bool { s.bits & b.bit() != 0 }
+
+/// Whether the set holds nothing.
+pub fn Buttons.is_empty(s: Buttons) -> bool { s.bits == 0 }
+
+/// The set with `b` added when `on`, and removed otherwise.
+pub fn Buttons.with(s: Buttons, b: Button, on: bool) -> Buttons {
+    if on { Buttons { bits: s.bits | b.bit() } } else { Buttons { bits: s.bits & ~b.bit() } }
+}
+
+/// The buttons in `s` that are not in `other`.
+pub fn Buttons.minus(s: Buttons, other: Buttons) -> Buttons { Buttons { bits: s.bits & ~other.bits } }
+
+/// Everything a pad reports at one moment. Triggers run from 0 (released) to 1 (fully pulled).
+@derive(Copy, Eq, Show)
+pub struct PadState {
+    pub left: Stick = Stick {}
+    pub right: Stick = Stick {}
+    pub left_trigger: f32 = 0.0
+    pub right_trigger: f32 = 0.0
+    pub buttons: Buttons = Buttons {}
+}
+
+/// Whether `b` is held.
+pub fn PadState.is_down(s: PadState, b: Button) -> bool { s.buttons.has(b) }

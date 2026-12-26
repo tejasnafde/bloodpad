@@ -1,0 +1,132 @@
+/// The game's side: every connected pad, what changed this frame, and which pad is in use.
+namespace pad
+
+/// A connected pad.
+@derive(Copy)
+pub struct Pad {
+    /// Stays the same while the pad is connected.
+    pub id: u32
+    pub family: Family
+    pub can_rumble: bool
+    /// The reading with deadzones and curves applied.
+    pub state: PadState
+    /// The reading as the backend gave it.
+    pub raw: PadState
+    priv before: Buttons
+    priv used_at: u64
+    priv rumble_until: Option<u64>
+    priv seen: bool
+}
+
+/// Whether `b` is held.
+pub fn Pad.is_down(p: Pad, b: Button) -> bool { p.state.buttons.has(b) }
+/// Whether `b` went down in this frame.
+pub fn Pad.pressed(p: Pad, b: Button) -> bool { p.just_pressed().has(b) }
+/// Whether `b` came up in this frame.
+pub fn Pad.released(p: Pad, b: Button) -> bool { p.just_released().has(b) }
+/// Every button that went down in this frame.
+pub fn Pad.just_pressed(p: Pad) -> Buttons { p.state.buttons.minus(p.before) }
+/// Every button that came up in this frame.
+pub fn Pad.just_released(p: Pad) -> Buttons { p.before.minus(p.state.buttons) }
+/// What is printed on `b` on this pad.
+pub fn Pad.label(p: Pad, b: Button) -> str { p.family.label(b) }
+
+/// A pad came or went.
+@derive(Copy, Eq, Show)
+pub enum Event { Connected { id: u32 }, Disconnected { id: u32 } }
+
+/// Every connected pad. Make one, and call `update` once a frame.
+pub struct Hub {
+    /// Applied to every pad. Change it at any time.
+    pub tuning: Tuning
+    priv pads: Vec<Pad>
+    priv events: Vec<Event>
+    priv readings: Vec<RawPad>
+    priv frame: u64
+}
+
+/// A hub with no pads yet. The first `update` finds them.
+pub fn Hub.new(tuning: Tuning) -> Hub { Hub { tuning, pads: [], events: [], readings: [], frame: 0 } }
+
+/// Reads every pad. `now_ms` is any clock that counts up in milliseconds; it only ends rumble.
+/// After the first few frames this allocates nothing unless a pad connects.
+pub fn Hub.update(mut h: Hub, now_ms: u64) needs { Source } {
+    h.frame += 1
+    h.events.clear()
+    Source.poll(mut h.readings)
+    for p in mut h.pads { p.seen = false }
+    for i in 0..h.readings.len() {
+        let r = h.readings[i]
+        match h.index_of(r.id) {
+            .Some(at) => {
+                let p = h.pads[at]
+                let state = h.tuning.apply(r.state, p.state.buttons)
+                h.pads[at] = Pad {
+                    family: r.family, can_rumble: r.can_rumble, state, raw: r.state, seen: true
+                    before: p.state.buttons
+                    used_at: if is_in_use(state, p.state) { h.frame } else { p.used_at }
+                    ..p
+                }
+            }
+            .None => {
+                // A button already held while connecting is not a press, so `before` includes it.
+                let state = h.tuning.apply(r.state, Buttons {})
+                h.pads.push(Pad {
+                    id: r.id, family: r.family, can_rumble: r.can_rumble, state, raw: r.state
+                    before: state.buttons, used_at: 0, rumble_until: .None, seen: true
+                })
+                h.events.push(.Connected { id: r.id })
+            }
+        }
+    }
+    for p in h.pads { if !p.seen { h.events.push(.Disconnected { id: p.id }) } }
+    h.pads.retain { p => p.seen }
+    for p in mut h.pads {
+        if p.rumble_until is .Some(end) && now_ms >= end {
+            p.rumble_until = .None
+            let _ = Source.rumble(p.id, 0.0, 0.0, 0)
+        }
+    }
+}
+
+/// Whether the player is touching the pad: something past its deadzone is held, or a button changed.
+priv fn is_in_use(now: PadState, before: PadState) -> bool {
+    now.buttons != before.buttons || !now.buttons.is_empty() || now.left_trigger > 0.0 || now.right_trigger > 0.0
+        || now.left != Stick {} || now.right != Stick {}
+}
+
+priv fn Hub.index_of(h: Hub, id: u32) -> Option<u64> { h.pads.find_index { p => p.id == id } }
+
+/// The connected pads, in the order they connected.
+pub fn Hub.pads(h: Hub) -> [Pad] { h.pads.view_of() }
+
+/// Pads that came or went in the latest `update`.
+pub fn Hub.events(h: Hub) -> [Event] { h.events.view_of() }
+
+/// The pad with this id, while it is connected.
+pub fn Hub.find(h: Hub, id: u32) -> Option<Pad> {
+    if h.index_of(id) is .Some(at) { .Some(h.pads[at]) } else { .None }
+}
+
+/// The pad the player used last. Before any is used, it is the one connected first. `.None` without
+/// pads. When two are used in the same frame, the one connected first wins.
+pub fn Hub.active(h: Hub) -> Option<Pad> {
+    let best: Option<Pad> = .None
+    for p in h.pads {
+        if best is .Some(b) && b.used_at >= p.used_at { continue }
+        best = .Some(p)
+    }
+    best
+}
+
+/// Runs a pad's motors for `ms` milliseconds from `now_ms`, on the clock `update` gets. A new call
+/// replaces the one before. Two zeros stop it. False when the pad is gone or cannot rumble.
+pub fn Hub.rumble(mut h: Hub, id: u32, strong: f32, weak: f32, ms: u32, now_ms: u64) -> bool needs { Source } {
+    let .Some(at) = h.index_of(id) else { return false }
+    if !h.pads[at].can_rumble { return false }
+    let low = unit(strong)
+    let high = unit(weak)
+    let stop = ms == 0 || (low == 0.0 && high == 0.0)
+    h.pads[at].rumble_until = if stop { .None } else { .Some(now_ms + ms.to_u64()) }
+    if stop { Source.rumble(id, 0.0, 0.0, 0) } else { Source.rumble(id, low, high, ms) }
+}

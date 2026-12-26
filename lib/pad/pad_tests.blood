@@ -1,0 +1,232 @@
+namespace pad
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.0001 }
+
+/// One frame holding one Xbox pad with these buttons.
+priv fn holding(id: u32, buttons: [Button]) -> Vec<RawPad> {
+    [RawPad { id, family: .Xbox, can_rumble: true, state: PadState { buttons: Buttons.of(buttons) } }]
+}
+
+test "every button has its own bit" {
+    let seen: u32 = 0
+    for b in ALL_BUTTONS {
+        assert seen & b.bit() == 0
+        seen = seen | b.bit()
+    }
+    assert seen == 0x1FFFF
+}
+
+test "button sets add, remove and subtract" {
+    let set = Buttons.of([.South, .Up])
+    assert set.has(.South) && set.has(.Up) && !set.has(.East)
+    assert set.with(.South, false) == Buttons.of([.Up])
+    assert set.with(.South, true) == set
+    assert set.minus(Buttons.of([.Up, .Left])) == Buttons.of([.South])
+    assert Buttons {}.is_empty() && !set.is_empty()
+}
+
+test "a stick inside the deadzone is centred" {
+    assert shape_stick(Stick { x: 0.1, y: 0.1 }, 0.15, 0.95, .Linear) == Stick {}
+    assert shape_stick(Stick {}, 0.0, 1.0, .Linear) == Stick {}
+}
+
+test "the deadzone is radial, so one small axis survives when the other is pushed" {
+    let s = shape_stick(Stick { x: 0.9, y: 0.05 }, 0.15, 0.95, .Linear)
+    assert s.y > 0.0
+    assert near(s.y / s.x, 0.05 / 0.9)
+}
+
+test "stick output starts at zero, just past the deadzone, and reaches one" {
+    assert shape_stick(Stick { x: 0.151, y: 0.0 }, 0.15, 0.95, .Linear).x < 0.01
+    assert near(shape_stick(Stick { x: -0.95, y: 0.0 }, 0.15, 0.95, .Linear).x, -1.0)
+    assert near(shape_stick(Stick { x: 0.55, y: 0.0 }, 0.15, 0.95, .Linear).x, 0.5)
+}
+
+test "a square-gated corner is brought back to length one" {
+    assert near(shape_stick(Stick { x: 1.0, y: 1.0 }, 0.15, 0.95, .Cubed).length(), 1.0)
+}
+
+test "a bad deadzone or reading cannot give a bad stick" {
+    assert shape_stick(Stick { x: 0.6, y: 0.0 }, 0.5, 0.5, .Linear) == Stick { x: 1.0, y: 0.0 }
+    let nan: f32 = 0.0 / 0.0
+    assert shape_stick(Stick { x: nan, y: 0.0 }, 0.15, 0.95, .Linear) == Stick {}
+}
+
+test "curves keep both ends and bend the middle" {
+    for c in [Curve.Linear, Curve.Squared, Curve.Cubed, Curve.Expo { amount: 0.5 }] {
+        assert c.apply(0.0) == 0.0 && c.apply(1.0) == 1.0
+        assert c.apply(-3.0) == 0.0 && c.apply(7.0) == 1.0
+    }
+    assert near(Curve.Squared.apply(0.5), 0.25)
+    assert near(Curve.Cubed.apply(0.5), 0.125)
+    assert near(Curve.Expo { amount: 0.5 }.apply(0.5), 0.3125)
+}
+
+priv fn left_down(t: Tuning, v: f32, held: Buttons) -> bool {
+    t.apply(PadState { left_trigger: v }, held).buttons.has(.LeftTrigger)
+}
+
+test "a trigger button presses and releases at different points" {
+    let t = Tuning { trigger_inner: 0.0 }
+    let down = Buttons.of([.LeftTrigger])
+    assert !left_down(t, 0.45, Buttons {})
+    assert left_down(t, 0.5, Buttons {})
+    assert left_down(t, 0.45, down)
+    assert !left_down(t, 0.39, down)
+}
+
+test "families come from product names" {
+    assert Family.from_name("Xbox Wireless Controller") == .Xbox
+    assert Family.from_name("DualSense Wireless Controller") == .PlayStation
+    assert Family.from_name("DUALSHOCK 4") == .PlayStation
+    assert Family.from_name("Nintendo Switch Pro Controller") == .SwitchPro
+    assert Family.from_name("Pro Controller") == .SwitchPro
+    assert Family.from_name("MFi") == .Other
+    assert Family.from_name("") == .Other
+}
+
+test "every button has a label in every family, and the face buttons are positional" {
+    for f in [Family.Xbox, Family.PlayStation, Family.SwitchPro, Family.Other] {
+        for b in ALL_BUTTONS { assert !f.label(b).is_empty() }
+    }
+    assert Family.Xbox.label(.South) == "A"
+    assert Family.PlayStation.label(.South) == "Cross"
+    assert Family.SwitchPro.label(.South) == "B"
+}
+
+test "with no pads there is nothing to read and nothing fails" {
+    provide { Scripted([]) } {
+        let hub = Hub.new(Tuning {})
+        for i in 0..3 { hub.update(i * 16) }
+        assert hub.pads().len() == 0 && hub.events().len() == 0
+        assert hub.active() is .None
+        assert hub.find(0) is .None
+        assert !hub.rumble(0, 1.0, 1.0, 100, 0)
+        assert Script.polls() == 3
+    }
+}
+
+test "a press and a release each last one frame" {
+    provide { Scripted([holding(1, []), holding(1, [.South]), holding(1, [.South]), holding(1, []), holding(1, [])]) } {
+        let hub = Hub.new(Tuning {})
+        let log: Vec<(bool, bool, bool)> = []
+        for i in 0..5 {
+            hub.update(i)
+            if hub.active() is .Some(p) { log.push((p.is_down(.South), p.pressed(.South), p.released(.South))) }
+        }
+        assert log.len() == 5
+        assert log[0].0 == false && log[0].1 == false && log[0].2 == false
+        assert log[1].0 == true && log[1].1 == true && log[1].2 == false
+        assert log[2].0 == true && log[2].1 == false && log[2].2 == false
+        assert log[3].0 == false && log[3].1 == false && log[3].2 == true
+        assert log[4].0 == false && log[4].1 == false && log[4].2 == false
+    }
+}
+
+test "a button held while the pad connects is not a press" {
+    provide { Scripted([holding(1, [.Start])]) } {
+        let hub = Hub.new(Tuning {})
+        hub.update(0)
+        if hub.find(1) is .Some(p) { assert p.is_down(.Start) && !p.pressed(.Start) } else { assert false }
+    }
+}
+
+test "pads come and go, and a missing pad is forgotten" {
+    provide { Scripted([[], holding(4, [.South]), holding(4, []), []]) } {
+        let hub = Hub.new(Tuning {})
+        hub.update(0)
+        assert hub.events().len() == 0
+        hub.update(1)
+        assert hub.events().len() == 1 && hub.events()[0] == .Connected { id: 4 }
+        hub.update(2)
+        assert hub.events().len() == 0
+        hub.update(3)
+        assert hub.events().len() == 1 && hub.events()[0] == .Disconnected { id: 4 }
+        assert hub.pads().len() == 0 && hub.active() is .None
+    }
+}
+
+/// Two pads, with these buttons held on each.
+priv fn two(first: [Button], second: [Button]) -> Vec<RawPad> {
+    [
+        RawPad { id: 1, family: .Xbox, state: PadState { buttons: Buttons.of(first) } }
+        RawPad { id: 2, family: .PlayStation, state: PadState { buttons: Buttons.of(second) } }
+    ]
+}
+
+priv fn active_id(h: Hub) -> u32 { if h.active() is .Some(p) { p.id } else { 0 } }
+
+test "the active pad is the one used last" {
+    provide { Scripted([two([], []), two([], [.South]), two([], []), two([.East], []), two([], []), holding(2, [])]) } {
+        let hub = Hub.new(Tuning {})
+        let ids: Vec<u32> = []
+        for i in 0..6 {
+            hub.update(i)
+            ids.push(active_id(hub))
+        }
+        assert ids == [1, 2, 2, 1, 1, 2]
+    }
+}
+
+test "stick drift inside the deadzone does not steal the active pad" {
+    let drift = RawPad { id: 2, state: PadState { left: Stick { x: 0.08, y: 0.0 } } }
+    let quiet = RawPad { id: 1 }
+    let used = RawPad { id: 1, state: PadState { right: Stick { x: 0.0, y: 0.9 } } }
+    provide { Scripted([[quiet, drift], [used, drift], [quiet, drift]]) } {
+        let hub = Hub.new(Tuning {})
+        for i in 0..3 { hub.update(i) }
+        assert active_id(hub) == 1
+    }
+}
+
+test "rumble is sent once, limited, and stopped on time" {
+    provide { Scripted([holding(1, [])]) } {
+        let hub = Hub.new(Tuning {})
+        hub.update(1000)
+        assert hub.rumble(1, 4.0, -1.0, 200, 1000)
+        hub.update(1199)
+        assert Script.rumbles().len() == 1
+        hub.update(1200)
+        hub.update(1300)
+        assert Script.rumbles() == [
+            RumbleCall { id: 1, strong: 1.0, weak: 0.0, ms: 200 }
+            RumbleCall { id: 1, strong: 0.0, weak: 0.0, ms: 0 }
+        ]
+    }
+}
+
+test "a pad that cannot rumble is never asked to" {
+    provide { Scripted([two([], [])]) } {
+        let hub = Hub.new(Tuning {})
+        hub.update(0)
+        assert !hub.rumble(1, 1.0, 1.0, 50, 0)
+        assert Script.rumbles().len() == 0
+    }
+}
+
+test "tuning reaches the pad, and the raw reading is kept" {
+    let raw = PadState { left: Stick { x: 0.55, y: 0.0 }, right_trigger: 1.0 }
+    provide { Scripted([[RawPad { id: 1, state: raw }]]) } {
+        let hub = Hub.new(Tuning { left_curve: .Squared })
+        hub.update(0)
+        if hub.find(1) is .Some(p) {
+            assert p.raw == raw
+            assert near(p.state.left.x, 0.25)
+            assert p.is_down(.RightTrigger) && !p.is_down(.LeftTrigger)
+        } else { assert false }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn update_many(mut h: Hub, frames: u64) needs { Source } {
+    for i in 0..frames { h.update(i) }
+}
+
+test "a steady frame allocates nothing" {
+    provide { Scripted([two([.South], []), two([], [.East])]) } {
+        let hub = Hub.new(Tuning {})
+        for i in 0..4 { hub.update(i) }
+        update_many(mut hub, 100)
+        assert hub.pads().len() == 2
+    }
+}

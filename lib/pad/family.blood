@@ -1,0 +1,64 @@
+/// Which kind of controller it is, and what is printed on its buttons.
+namespace pad
+
+/// The maker's button layout. It changes the labels only: `Button` always means a position.
+@derive(Copy, Eq, Show)
+pub enum Family { Xbox, PlayStation, SwitchPro, Other }
+
+/// Guesses the family from a product or vendor name, such as "DualSense Wireless Controller".
+pub fn Family.from_name(name: str) -> Family {
+    let n = name.lower()
+    if has_any(n, ["xbox", "x-box", "xinput"]) { .Xbox }
+    else if has_any(n, ["dualsense", "dualshock", "playstation", "ps4", "ps5"]) { .PlayStation }
+    else if has_any(n, ["switch", "nintendo", "joy-con", "pro controller"]) { .SwitchPro }
+    else { .Other }
+}
+
+priv fn has_any(name: str, words: [str]) -> bool {
+    for w in words { if name.contains(w) { return true } }
+    false
+}
+
+/// What is printed on `b`, for prompts such as "Press Cross". `Other` uses the Xbox names, which
+/// most unbranded pads print.
+pub fn Family.label(f: Family, b: Button) -> str {
+    match f {
+        .PlayStation => playstation_label(b),
+        .SwitchPro => switch_label(b),
+        .Xbox | .Other => xbox_label(b),
+    }
+}
+
+priv fn xbox_label(b: Button) -> str {
+    match b {
+        .South => "A", .East => "B", .West => "X", .North => "Y",
+        .LeftShoulder => "LB", .RightShoulder => "RB", .LeftTrigger => "LT", .RightTrigger => "RT",
+        .LeftStick => "LS", .RightStick => "RS", .Start => "Menu", .Select => "View", .Guide => "Xbox",
+        .Up | .Down | .Left | .Right => dpad_label(b),
+    }
+}
+
+priv fn playstation_label(b: Button) -> str {
+    match b {
+        .South => "Cross", .East => "Circle", .West => "Square", .North => "Triangle",
+        .LeftShoulder => "L1", .RightShoulder => "R1", .LeftTrigger => "L2", .RightTrigger => "R2",
+        .LeftStick => "L3", .RightStick => "R3", .Start => "Options", .Select => "Create", .Guide => "PS",
+        .Up | .Down | .Left | .Right => dpad_label(b),
+    }
+}
+
+priv fn switch_label(b: Button) -> str {
+    match b {
+        .South => "B", .East => "A", .West => "Y", .North => "X",
+        .LeftShoulder => "L", .RightShoulder => "R", .LeftTrigger => "ZL", .RightTrigger => "ZR",
+        .LeftStick => "Left Stick", .RightStick => "Right Stick", .Start => "Plus", .Select => "Minus", .Guide => "Home",
+        .Up | .Down | .Left | .Right => dpad_label(b),
+    }
+}
+
+priv fn dpad_label(b: Button) -> str {
+    match b {
+        .Up => "D-pad Up", .Down => "D-pad Down", .Left => "D-pad Left", .Right => "D-pad Right",
+        _ => "",
+    }
+}
