@@ -1,0 +1,16 @@
+/// The test example from the README.
+namespace minimal
+
+test "South fires once" {
+    let up = pad.RawPad { id: 1, family: .Xbox }
+    let down = pad.RawPad { state: pad.PadState { buttons: pad.Buttons.of([.South]) }, ..up }
+    provide { pad.Scripted([[up], [down], [down]]) } {
+        let hub = pad.Hub.new(pad.Tuning {})
+        let shots: u64 = 0
+        for i in 0..3 {
+            hub.update(i * 16)
+            if hub.active() is .Some(p) && p.pressed(.South) { shots += 1 }
+        }
+        assert shots == 1
+    }
+}

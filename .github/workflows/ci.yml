@@ -49,10 +49,12 @@ jobs:
       - name: Test
         run: blood test
 
-      - name: Build the example
+      - name: Build the examples
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           blood build padprint.main -o out\padprint.exe
+          if ($LASTEXITCODE) { exit 1 }
+          blood build minimal.main -o out\minimal.exe
           if ($LASTEXITCODE) { exit 1 }
           llvm-readobj --coff-imports out\padprint.exe | Select-String 'Name:'
 

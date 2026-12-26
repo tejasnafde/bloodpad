@@ -1,0 +1,10 @@
+/// The usage example from the README.
+Package {
+    name: "minimal"
+    entry: "minimal.main"
+    caps: [.Stdio, .Clock]
+    deps: [
+        Dep { name: "pad" }
+        Dep { name: "pad.native", allow_ffi: true }
+    ]
+}

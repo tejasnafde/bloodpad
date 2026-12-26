@@ -1,0 +1,21 @@
+namespace minimal
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } {
+    provide { pad.native.System, pad.native.Live } {
+        pad.native.read_in_background(true) // Console programs only.
+        let hub = pad.Hub.new(pad.Tuning { left_curve: .Expo { amount: 0.4 } })
+        for _ in 0..600 {
+            pad.native.pump() // Console programs only.
+            let now_ms = std.sys.Clock.now() / 1000000
+            hub.update(now_ms)
+            if hub.active() is .Some(p) {
+                let steer = p.state.left
+                if p.pressed(.South) {
+                    std.sys.Stdio.eprintln("${p.label(.South)} fired, steering ${steer.x}")
+                    let _ = hub.rumble(p.id, 0.8, 0.3, 200, now_ms)
+                }
+            }
+            std.sys.Clock.sleep(std.time.millis(16))
+        }
+    }
+}

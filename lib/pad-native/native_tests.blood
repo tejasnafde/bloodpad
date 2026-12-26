@@ -25,6 +25,10 @@ test "every XInput button bit maps to its own button" {
     assert seen == expected
 }
 
+test "the XInput structs have the sizes in the Windows headers" {
+    assert std.mem.size_of<XinputState>() == 16 && std.mem.size_of<XinputVibration>() == 4
+}
+
 test "motor speeds are limited" {
     assert motor_speed(-1.0) == 0 && motor_speed(0.0) == 0
     assert motor_speed(1.0) == 65535 && motor_speed(9.0) == 65535
