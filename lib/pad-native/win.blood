@@ -1,0 +1,101 @@
+/// Pads through XInput, which covers Xbox pads and the many pads that act like one.
+namespace pad.native
+
+/// `XINPUT_STATE`, 16 bytes.
+@repr(C)
+@derive(Copy)
+pub struct XinputState {
+    pub packet: u32 = 0
+    pub buttons: u16 = 0
+    pub left_trigger: u8 = 0
+    pub right_trigger: u8 = 0
+    pub left_x: i16 = 0
+    pub left_y: i16 = 0
+    pub right_x: i16 = 0
+    pub right_y: i16 = 0
+}
+
+/// `XINPUT_VIBRATION`, 4 bytes. The left motor is the heavy one.
+@repr(C)
+@derive(Copy)
+pub struct XinputVibration { pub left: u16 = 0, pub right: u16 = 0 }
+
+/// XInput 1.4, part of Windows 8 and later. Both calls return 0 on success.
+@target(os: "windows")
+pub extern service Xinput {
+    priv fn get_state(slot: u32, mut state: XinputState) -> u32 = "XInputGetState";
+    priv fn set_state(slot: u32, vibration: XinputVibration) -> u32 = "XInputSetState";
+}
+
+/// XInput has four fixed slots.
+priv const SLOTS: u64 = 4
+
+/// How many polls pass between two looks at an empty slot. Asking for a missing pad makes Windows
+/// search for devices, which can take a millisecond or more, so it must not happen every frame.
+priv const LOOK_EVERY: u64 = 60
+
+/// The Windows backend's memory.
+@derive(Copy)
+priv struct WinPads { connected: [bool; 4], polls: u64 }
+
+priv fn win_new() -> WinPads { WinPads { connected: [false, false, false, false], polls: 0 } }
+
+/// Whether to ask for `slot` in this poll: always when a pad was there, and otherwise now and then,
+/// a different empty slot each time. The first poll asks for all four.
+priv fn should_ask(w: WinPads, slot: u64) -> bool {
+    w.connected[slot] || w.polls == 0 || w.polls % LOOK_EVERY == slot * (LOOK_EVERY / SLOTS)
+}
+
+priv fn win_poll(mut w: WinPads, mut out: Vec<pad.RawPad>) needs { Xinput } {
+    for slot in 0..SLOTS {
+        if should_ask(w, slot) {
+            let state = XinputState {}
+            w.connected[slot] = Xinput.get_state(slot.to_u32(), mut state) == 0
+            if w.connected[slot] {
+                out.push(pad.RawPad { id: slot.to_u32() + 1, family: .Xbox, can_rumble: true, state: from_xinput(state) })
+            }
+        }
+    }
+    w.polls += 1
+}
+
+priv fn WinPads.holds(w: WinPads, id: u32) -> bool {
+    id >= 1 && id.to_u64() <= SLOTS && w.connected[id.to_u64() - 1]
+}
+
+/// XInput gives no product names, only the slot.
+priv fn win_name(w: WinPads, id: u32) -> str { if w.holds(id) { "XInput pad $id" } else { "" } }
+
+/// XInput has no duration: the motors run until told otherwise. `pad.Hub` sends the stop.
+priv fn win_rumble(w: WinPads, id: u32, strong: f32, weak: f32) -> bool needs { Xinput } {
+    w.holds(id) && Xinput.set_state(id - 1, XinputVibration { left: motor_speed(strong), right: motor_speed(weak) }) == 0
+}
+
+/// Stops every motor, which would otherwise keep running.
+priv fn win_close(w: WinPads) needs { Xinput } {
+    for id in 1..=SLOTS { let _ = win_rumble(w, id.to_u32(), 0.0, 0.0) }
+}
+
+priv fn motor_speed(level: f32) -> u16 { (std.num.clamp(level, 0.0, 1.0) * 65535.0).to_u16() }
+
+/// Converts an XInput reading. It is plain arithmetic, so it is tested on every system.
+pub fn from_xinput(s: XinputState) -> pad.PadState {
+    let map: [(u16, pad.Button); 14] = [
+        (0x0001, .Up), (0x0002, .Down), (0x0004, .Left), (0x0008, .Right),
+        (0x0010, .Start), (0x0020, .Select), (0x0040, .LeftStick), (0x0080, .RightStick),
+        (0x0100, .LeftShoulder), (0x0200, .RightShoulder),
+        (0x1000, .South), (0x2000, .East), (0x4000, .West), (0x8000, .North),
+    ]
+    let buttons = pad.Buttons {}
+    for entry in map { if s.buttons & entry.0 != 0 { buttons = buttons.with(entry.1, true) } }
+    pad.PadState {
+        left: pad.Stick { x: axis(s.left_x), y: axis(s.left_y) }
+        right: pad.Stick { x: axis(s.right_x), y: axis(s.right_y) }
+        left_trigger: s.left_trigger.to_f32() / 255.0
+        right_trigger: s.right_trigger.to_f32() / 255.0
+        buttons
+    }
+}
+
+/// -32768 to 32767 as -1 to 1. The two halves differ by one step, so the low end is limited.
+priv fn axis(v: i16) -> f32 { std.num.max(v.to_f32() / 32767.0, -1.0) }

@@ -1,0 +1,128 @@
+namespace pad.native
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.001 }
+
+test "an XInput reading converts" {
+    let s = from_xinput(XinputState {
+        buttons: 0x1000 | 0x0001 | 0x0200, left_trigger: 255, right_trigger: 51
+        left_x: 32767, left_y: -32768, right_x: 0, right_y: 16384
+    })
+    assert s.buttons == pad.Buttons.of([.South, .Up, .RightShoulder])
+    assert s.left == pad.Stick { x: 1.0, y: -1.0 }
+    assert near(s.right.y, 0.5) && s.right.x == 0.0
+    assert s.left_trigger == 1.0 && near(s.right_trigger, 0.2)
+}
+
+test "every XInput button bit maps to its own button" {
+    let seen = pad.Buttons {}
+    for bit in 0u16..16 {
+        let one = from_xinput(XinputState { buttons: 1u16 << bit }).buttons
+        assert seen.minus(one) == seen
+        seen = pad.Buttons { bits: seen.bits | one.bits }
+    }
+    // Everything but the logo button, and the two triggers that the hub adds.
+    let expected = pad.Buttons.of(pad.ALL_BUTTONS).minus(pad.Buttons.of([.LeftTrigger, .RightTrigger, .Guide]))
+    assert seen == expected
+}
+
+test "motor speeds are limited" {
+    assert motor_speed(-1.0) == 0 && motor_speed(0.0) == 0
+    assert motor_speed(1.0) == 65535 && motor_speed(9.0) == 65535
+}
+
+test "empty XInput slots are asked for one at a time" {
+    let w = win_new()
+    for slot in 0..SLOTS { assert should_ask(w, slot) }
+    let asked: u64 = 0
+    for i in 1..=LOOK_EVERY {
+        w.polls = i
+        let now: u64 = 0
+        for slot in 0..SLOTS { if should_ask(w, slot) { now += 1 } }
+        assert now <= 1
+        asked += now
+    }
+    assert asked == SLOTS
+    w.connected[2] = true
+    w.polls = 1
+    assert should_ask(w, 2)
+}
+
+test "the live backend starts, polls and stops, whatever is plugged in" {
+    provide { System, Live } {
+        let hub = pad.Hub.new(pad.Tuning {})
+        for i in 0..200 {
+            pump()
+            hub.update(i * 16)
+        }
+        for p in hub.pads() { assert !pad.Source.name(p.id).is_empty() }
+        assert pad.Source.name(9999).is_empty()
+        assert !pad.Source.rumble(9999, 1.0, 1.0, 10)
+    }
+}
+
+/// Apple can make a controller that exists only in memory and whose elements can be set. It goes
+/// through the same calls as a real one.
+@target(os: "macos")
+test "a macOS snapshot controller reads back what was set" {
+    provide { GameController, Haptics } {
+        let pool = GameController.pool_push()
+        defer GameController.pool_pop(pool)
+        let m = mac_new()
+        let made = GameController.snapshot(GameController.controller_class())
+        mac_adopt(mut m, made)
+        assert m.pads.len() == 1
+        assert read_elements(m.pads[0].elements) == pad.PadState {}
+
+        let e = m.pads[0].elements
+        GameController.set_value(e.a, 1.0)
+        GameController.set_value(e.y, 1.0)
+        GameController.set_value(e.left_shoulder, 1.0)
+        GameController.set_value(e.right_trigger, 0.75)
+        let .Some(gamepad) = GameController.extended_gamepad(made) else { assert false; return }
+        GameController.set_axes(GameController.left_stick(gamepad), -0.5, 0.25)
+        GameController.set_axes(GameController.right_stick(gamepad), 1.0, -1.0)
+        GameController.set_axes(GameController.dpad(gamepad), 0.0, 1.0)
+
+        let s = read_elements(e)
+        assert s.left == pad.Stick { x: -0.5, y: 0.25 }
+        assert s.right == pad.Stick { x: 1.0, y: -1.0 }
+        assert s.left_trigger == 0.0 && s.right_trigger == 0.75
+        assert s.buttons == pad.Buttons.of([.South, .North, .LeftShoulder, .Up])
+
+        assert !mac_rumble(mut m, m.pads[0].id, 1.0, 1.0, 50)
+        // It is not in the system's list, so a look at the list drops it.
+        mac_scan(mut m)
+        assert m.pads.find_index { p => p.controller.raw == made.raw } is .None
+        mac_close(mut m)
+    }
+}
+
+@target(os: "macos")
+test "a rumble pattern can be made without a pad" {
+    provide { GameController, Haptics } {
+        let pool = GameController.pool_push()
+        defer GameController.pool_pop(pool)
+        if buzz(0.5, 0.2) is .Some(p) { GameController.release(p) } else { assert false }
+        // Longer than CoreHaptics allows, so it is cut to the limit.
+        if buzz(1.0, 99.0) is .Some(p) { GameController.release(p) } else { assert false }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_many(e: Elements) -> f32 needs { GameController } {
+    let sum: f32 = 0.0
+    for _ in 0..100 { sum += read_elements(e).left.x }
+    sum
+}
+
+@target(os: "macos")
+test "reading a macOS pad allocates nothing in Blood" {
+    provide { GameController, Haptics } {
+        let pool = GameController.pool_push()
+        defer GameController.pool_pop(pool)
+        let m = mac_new()
+        mac_adopt(mut m, GameController.snapshot(GameController.controller_class()))
+        assert read_many(m.pads[0].elements) == 0.0
+        mac_close(mut m)
+    }
+}

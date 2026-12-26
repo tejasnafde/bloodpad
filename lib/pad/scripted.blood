@@ -53,7 +53,7 @@ pub layer Scripted(move frames: Vec<Vec<RawPad>>): Source, Script {
 }
 
 priv fn script_end(move s: std.sync.Shared<std.sync.Mutex<ScriptState>>) {
-    let _ = std.sync.Shared.release_mutex(move s)
+    std.sync.Shared.release_mutex(move s)
 }
 
 priv fn script_start(move frames: Vec<Vec<RawPad>>) -> std.sync.Shared<std.sync.Mutex<ScriptState>> {

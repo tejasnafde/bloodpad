@@ -1,0 +1,92 @@
+/// The macOS calls the backend makes. Every object crosses as `Obj`, the address of an Objective-C
+/// object that is never nil; a call that can answer nil returns `Option<Obj>`.
+namespace pad.native
+
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+
+/// GameController and the few Foundation calls it needs.
+@target(os: "macos")
+pub extern service GameController {
+    @objc_class("GCController") priv fn controller_class() -> Obj;
+    @objc("controllers") priv fn controllers(cls: Obj) -> Option<Obj>;
+    @objc("controllerWithExtendedGamepad") priv fn snapshot(cls: Obj) -> Obj;
+    @objc("setShouldMonitorBackgroundEvents:") priv fn set_background(cls: Obj, on: bool);
+    @objc("extendedGamepad") priv fn extended_gamepad(c: Obj) -> Option<Obj>;
+    @objc("productCategory") priv fn product_category(c: Obj) -> Option<Obj>;
+    @objc("vendorName") priv fn vendor_name(c: Obj) -> Option<Obj>;
+    @objc("haptics") priv fn haptics(c: Obj) -> Option<Obj>;
+
+    @objc("buttonA") priv fn button_a(g: Obj) -> Obj;
+    @objc("buttonB") priv fn button_b(g: Obj) -> Obj;
+    @objc("buttonX") priv fn button_x(g: Obj) -> Obj;
+    @objc("buttonY") priv fn button_y(g: Obj) -> Obj;
+    @objc("leftShoulder") priv fn left_shoulder(g: Obj) -> Obj;
+    @objc("rightShoulder") priv fn right_shoulder(g: Obj) -> Obj;
+    @objc("leftTrigger") priv fn left_trigger(g: Obj) -> Obj;
+    @objc("rightTrigger") priv fn right_trigger(g: Obj) -> Obj;
+    @objc("buttonMenu") priv fn button_menu(g: Obj) -> Option<Obj>;
+    @objc("buttonOptions") priv fn button_options(g: Obj) -> Option<Obj>;
+    @objc("buttonHome") priv fn button_home(g: Obj) -> Option<Obj>;
+    @objc("leftThumbstickButton") priv fn left_stick_button(g: Obj) -> Option<Obj>;
+    @objc("rightThumbstickButton") priv fn right_stick_button(g: Obj) -> Option<Obj>;
+    @objc("leftThumbstick") priv fn left_stick(g: Obj) -> Obj;
+    @objc("rightThumbstick") priv fn right_stick(g: Obj) -> Obj;
+    @objc("dpad") priv fn dpad(g: Obj) -> Obj;
+    @objc("up") priv fn up(pad: Obj) -> Obj;
+    @objc("down") priv fn down(pad: Obj) -> Obj;
+    @objc("left") priv fn left(pad: Obj) -> Obj;
+    @objc("right") priv fn right(pad: Obj) -> Obj;
+    @objc("xAxis") priv fn x_axis(pad: Obj) -> Obj;
+    @objc("yAxis") priv fn y_axis(pad: Obj) -> Obj;
+    @objc("value") priv fn value(element: Obj) -> f32;
+    @objc("isPressed") priv fn is_pressed(button: Obj) -> bool;
+    @objc("setValue:") priv fn set_value(element: Obj, v: f32);
+    @objc("setValueForXAxis:yAxis:") priv fn set_axes(pad: Obj, x: f32, y: f32);
+
+    @objc_class("NSArray") priv fn array_class() -> Obj;
+    @objc("arrayWithObject:") priv fn array_of(cls: Obj, item: Obj) -> Obj;
+    @objc("array") priv fn empty(cls: Obj) -> Obj;
+    @objc("count") priv fn count(array: Obj) -> u64;
+    @objc("objectAtIndex:") priv fn item(array: Obj, i: u64) -> Obj;
+    @objc("containsObject:") priv fn contains(set: Obj, item: Obj) -> bool;
+    @objc("UTF8String") priv fn utf8(text: Obj) -> Option<std.ffi.CStr>;
+    priv fn retain(o: Obj) -> Obj = "objc_retain";
+    priv fn release(o: Obj) = "objc_release";
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush";
+    priv fn pool_pop(token: u64) = "objc_autoreleasePoolPop";
+    priv fn copy_object(mut to: Obj, from: std.ffi.Ptr<Obj>, bytes: u64) -> Option<Obj> = "memcpy";
+    priv fn run_loop(mode: Obj, seconds: f64, one: u8) -> i32 = "CFRunLoopRunInMode";
+    @c_symbol("kCFRunLoopDefaultMode") priv fn default_mode() -> std.ffi.Ptr<Obj>;
+}
+
+/// CoreHaptics, which drives a pad's motors.
+@target(os: "macos")
+pub extern service Haptics {
+    @c_symbol("GCHapticsLocalityDefault") priv fn at_default() -> std.ffi.Ptr<Obj>;
+    @c_symbol("GCHapticsLocalityLeftHandle") priv fn at_left() -> std.ffi.Ptr<Obj>;
+    @c_symbol("GCHapticsLocalityRightHandle") priv fn at_right() -> std.ffi.Ptr<Obj>;
+    @c_symbol("CHHapticEventTypeHapticContinuous") priv fn continuous() -> std.ffi.Ptr<Obj>;
+    @c_symbol("CHHapticEventParameterIDHapticIntensity") priv fn intensity() -> std.ffi.Ptr<Obj>;
+    @objc("supportedLocalities") priv fn localities(h: Obj) -> Obj;
+    @objc("createEngineWithLocality:") priv fn create_engine(h: Obj, locality: Obj) -> Option<Obj>;
+    @objc("startAndReturnError:") priv fn start_engine(engine: Obj, mut error: Option<Obj>) -> bool;
+    @objc("createPlayerWithPattern:error:") priv fn create_player(engine: Obj, pattern: Obj, mut error: Option<Obj>) -> Option<Obj>;
+    @objc("startAtTime:error:") priv fn start_player(player: Obj, at: f64, mut error: Option<Obj>) -> bool;
+    @objc("stopAtTime:error:") priv fn stop_player(player: Obj, at: f64, mut error: Option<Obj>) -> bool;
+    @objc_class("CHHapticEventParameter") priv fn parameter_class() -> Obj;
+    @objc_class("CHHapticEvent") priv fn event_class() -> Obj;
+    @objc_class("CHHapticPattern") priv fn pattern_class() -> Obj;
+    @objc("alloc") priv fn alloc(cls: Obj) -> Obj;
+    @objc("initWithParameterID:value:") priv fn init_parameter(o: Obj, id: Obj, value: f32) -> Obj;
+    @objc("initWithEventType:parameters:relativeTime:duration:") priv fn init_event(o: Obj, kind: Obj, parameters: Obj, at: f64, seconds: f64) -> Obj;
+    @objc("initWithEvents:parameters:error:") priv fn init_pattern(o: Obj, events: Obj, parameters: Obj, mut error: Option<Obj>) -> Option<Obj>;
+}
+
+/// The object a framework constant such as `kCFRunLoopDefaultMode` holds. `Ptr.read` would do, but
+/// it needs `std.Unsafe`, and Blood 0.0.23 refuses a layer that needs `std.Unsafe`.
+priv fn constant(address: std.ffi.Ptr<Obj>) -> Obj needs { GameController } {
+    let value = Obj { raw: 0 }
+    let _ = GameController.copy_object(mut value, address, 8)
+    value
+}

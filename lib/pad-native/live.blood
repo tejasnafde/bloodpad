@@ -1,0 +1,57 @@
+/// The `pad.Source` for real controllers on this operating system.
+namespace pad.native
+
+priv struct Backend { mac: MacPads, win: WinPads }
+
+priv fn open() -> std.sync.Shared<std.sync.Mutex<Backend>> {
+    std.sync.Shared.new_mutex(Backend { mac: mac_new(), win: win_new() })
+}
+
+priv fn close(move b: std.sync.Shared<std.sync.Mutex<Backend>>) needs { GameController, Haptics, Xinput } {
+    std.sync.Shared.release_mutex_with(move b) { move last =>
+        if std.os.target() is .MacOs { mac_close(mut last.mac) }
+        if std.os.target() is .Windows { win_close(last.win) }
+    }
+}
+
+/// Reads real pads: GameController on macOS and XInput on Windows. On another system it finds none.
+/// Provide `pad.native.System` with it. Use it on the main thread.
+pub layer Live: pad.Source needs { GameController, Haptics, Xinput } {
+    let backend: std.sync.Shared<std.sync.Mutex<Backend>> = open()
+    defer close(move backend)
+    fn poll(mut out: Vec<pad.RawPad>) {
+        out.clear()
+        std.sync.Shared.with_mutex(backend) { mut b =>
+            if std.os.target() is .MacOs { mac_poll(mut b.mac, mut out) }
+            if std.os.target() is .Windows { win_poll(mut b.win, mut out) }
+        }
+    }
+    fn name(id: u32) -> str {
+        std.sync.Shared.with_mutex(backend) { mut b =>
+            if std.os.target() is .Windows { win_name(b.win, id) } else { mac_name(b.mac, id) }
+        }
+    }
+    fn rumble(id: u32, strong: f32, weak: f32, ms: u32) -> bool {
+        std.sync.Shared.with_mutex(backend) { mut b =>
+            if std.os.target() is .MacOs { return mac_rumble(mut b.mac, id, strong, weak, ms) }
+            if std.os.target() is .Windows { return win_rumble(b.win, id, strong, weak) }
+            false
+        }
+    }
+}
+
+/// The system services `Live` needs, on every operating system.
+pub bundle System = { GameController, Haptics, Xinput }
+
+/// Lets macOS deliver controller events. A program with a window already does this in its event loop
+/// and must not call it. A console program must call it once a frame, or no pad ever appears.
+/// Does nothing on other systems.
+pub fn pump() needs { GameController } {
+    if std.os.target() is .MacOs { let _ = GameController.run_loop(constant(GameController.default_mode()), 0.0, 0) }
+}
+
+/// Whether to keep reading pads while another program is in front. macOS sends a background program
+/// nothing unless this is on, and that includes every console program. XInput always reads.
+pub fn read_in_background(on: bool) needs { GameController } {
+    if std.os.target() is .MacOs { GameController.set_background(GameController.controller_class(), on) }
+}

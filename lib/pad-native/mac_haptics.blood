@@ -1,0 +1,77 @@
+/// Rumble through CoreHaptics. A pad's motor is reached through an engine, and each rumble is a
+/// short pattern played on it.
+namespace pad.native
+
+/// CoreHaptics refuses a longer continuous event.
+priv const LONGEST_SECONDS: f64 = 30.0
+
+/// One motor. Both objects are retained.
+@derive(Copy)
+priv struct Motor { engine: Option<Obj> = .None, player: Option<Obj> = .None }
+
+priv fn motor_close(mut m: Motor) needs { GameController, Haptics } {
+    m.stop()
+    if m.engine is .Some(e) { GameController.release(e) }
+    m.engine = .None
+}
+
+priv fn Motor.stop(mut m: Motor) needs { GameController, Haptics } {
+    if m.player is .Some(p) {
+        let error: Option<Obj> = .None
+        let _ = Haptics.stop_player(p, 0.0, mut error)
+        GameController.release(p)
+    }
+    m.player = .None
+}
+
+/// Plays at `level` for `seconds` in place of whatever was playing.
+priv fn motor_play(mut m: Motor, haptics: Obj, locality: Obj, level: f32, seconds: f64) -> bool needs { GameController, Haptics } {
+    m.stop()
+    if level <= 0.0 { return true }
+    let error: Option<Obj> = .None
+    if m.engine is .None {
+        let .Some(made) = Haptics.create_engine(haptics, locality) else { return false }
+        m.engine = .Some(GameController.retain(made))
+    }
+    let .Some(engine) = m.engine else { return false }
+    // The system may stop an idle engine, and starting a running one does nothing.
+    if !Haptics.start_engine(engine, mut error) { return false }
+    let .Some(pattern) = buzz(level, seconds) else { return false }
+    defer GameController.release(pattern)
+    let .Some(player) = Haptics.create_player(engine, pattern, mut error) else { return false }
+    m.player = .Some(GameController.retain(player))
+    Haptics.start_player(player, 0.0, mut error)
+}
+
+/// A pattern of one steady buzz. The caller releases it.
+priv fn buzz(level: f32, seconds: f64) -> Option<Obj> needs { GameController, Haptics } {
+    let strength = Haptics.init_parameter(Haptics.alloc(Haptics.parameter_class()), constant(Haptics.intensity()), level)
+    defer GameController.release(strength)
+    let arrays = GameController.array_class()
+    let event = Haptics.init_event(
+        Haptics.alloc(Haptics.event_class()), constant(Haptics.continuous()),
+        GameController.array_of(arrays, strength), 0.0, std.num.min(seconds, LONGEST_SECONDS),
+    )
+    defer GameController.release(event)
+    let error: Option<Obj> = .None
+    Haptics.init_pattern(Haptics.alloc(Haptics.pattern_class()), GameController.array_of(arrays, event), GameController.empty(arrays), mut error)
+}
+
+priv fn mac_rumble(mut m: MacPads, id: u32, strong: f32, weak: f32, ms: u32) -> bool needs { GameController, Haptics } {
+    let .Some(i) = m.pads.find_index { p => p.id == id } else { return false }
+    let .Some(haptics) = m.pads[i].haptics else { return false }
+    let pool = GameController.pool_push()
+    defer GameController.pool_pop(pool)
+    let seconds = ms.to_f64() / 1000.0
+    let places = Haptics.localities(haptics)
+    let left = constant(Haptics.at_left())
+    let right = constant(Haptics.at_right())
+    if GameController.contains(places, left) && GameController.contains(places, right) {
+        // Both pad makers put the heavy motor in the left handle.
+        let low = motor_play(mut m.pads[i].strong, haptics, left, strong, seconds)
+        let high = motor_play(mut m.pads[i].weak, haptics, right, weak, seconds)
+        low && high
+    } else {
+        motor_play(mut m.pads[i].strong, haptics, constant(Haptics.at_default()), std.num.max(strong, weak), seconds)
+    }
+}

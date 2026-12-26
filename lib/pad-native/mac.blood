@@ -1,0 +1,155 @@
+/// Pads through Apple's GameController framework.
+namespace pad.native
+
+/// The input elements of one pad. They live as long as its controller, so they are looked up once
+/// and reading them later is one message each, with no allocation.
+@derive(Copy)
+priv struct Elements {
+    a: Obj, b: Obj, x: Obj, y: Obj
+    left_shoulder: Obj, right_shoulder: Obj
+    left_trigger: Obj, right_trigger: Obj
+    menu: Option<Obj>, options: Option<Obj>, home: Option<Obj>
+    left_stick_button: Option<Obj>, right_stick_button: Option<Obj>
+    left_x: Obj, left_y: Obj, right_x: Obj, right_y: Obj
+    up: Obj, down: Obj, left: Obj, right: Obj
+}
+
+priv fn Elements.of(g: Obj) -> Elements needs { GameController } {
+    let left_stick = GameController.left_stick(g)
+    let right_stick = GameController.right_stick(g)
+    let dpad = GameController.dpad(g)
+    Elements {
+        a: GameController.button_a(g), b: GameController.button_b(g)
+        x: GameController.button_x(g), y: GameController.button_y(g)
+        left_shoulder: GameController.left_shoulder(g), right_shoulder: GameController.right_shoulder(g)
+        left_trigger: GameController.left_trigger(g), right_trigger: GameController.right_trigger(g)
+        menu: GameController.button_menu(g), options: GameController.button_options(g), home: GameController.button_home(g)
+        left_stick_button: GameController.left_stick_button(g), right_stick_button: GameController.right_stick_button(g)
+        left_x: GameController.x_axis(left_stick), left_y: GameController.y_axis(left_stick)
+        right_x: GameController.x_axis(right_stick), right_y: GameController.y_axis(right_stick)
+        up: GameController.up(dpad), down: GameController.down(dpad)
+        left: GameController.left(dpad), right: GameController.right(dpad)
+    }
+}
+
+priv fn is_down(button: Option<Obj>) -> bool needs { GameController } {
+    if button is .Some(b) { GameController.is_pressed(b) } else { false }
+}
+
+priv fn read_elements(e: Elements) -> pad.PadState needs { GameController } {
+    let buttons = pad.Buttons {}
+        .with(.South, GameController.is_pressed(e.a))
+        .with(.East, GameController.is_pressed(e.b))
+        .with(.West, GameController.is_pressed(e.x))
+        .with(.North, GameController.is_pressed(e.y))
+        .with(.LeftShoulder, GameController.is_pressed(e.left_shoulder))
+        .with(.RightShoulder, GameController.is_pressed(e.right_shoulder))
+        .with(.LeftStick, is_down(e.left_stick_button))
+        .with(.RightStick, is_down(e.right_stick_button))
+        .with(.Start, is_down(e.menu))
+        .with(.Select, is_down(e.options))
+        .with(.Guide, is_down(e.home))
+        .with(.Up, GameController.is_pressed(e.up))
+        .with(.Down, GameController.is_pressed(e.down))
+        .with(.Left, GameController.is_pressed(e.left))
+        .with(.Right, GameController.is_pressed(e.right))
+    pad.PadState {
+        left: pad.Stick { x: GameController.value(e.left_x), y: GameController.value(e.left_y) }
+        right: pad.Stick { x: GameController.value(e.right_x), y: GameController.value(e.right_y) }
+        left_trigger: GameController.value(e.left_trigger)
+        right_trigger: GameController.value(e.right_trigger)
+        buttons
+    }
+}
+
+/// One connected controller. `controller`, the engines and the players are retained.
+priv struct MacPad {
+    id: u32
+    controller: Obj
+    elements: Elements
+    family: pad.Family
+    name: str
+    haptics: Option<Obj>
+    /// The heavy motor, or both motors when the pad does not offer them separately.
+    strong: Motor
+    /// The light motor.
+    weak: Motor
+}
+
+/// The macOS backend's memory.
+priv struct MacPads { pads: Vec<MacPad>, next_id: u32, polls: u64 }
+
+priv fn mac_new() -> MacPads { MacPads { pads: [], next_id: 1, polls: 0 } }
+
+/// How many polls pass between two looks at the list of controllers. The list is a new array each
+/// time, so asking every frame would allocate every frame. At 60 frames a second this is 4 a second.
+priv const SCAN_EVERY: u64 = 15
+
+priv fn mac_poll(mut m: MacPads, mut out: Vec<pad.RawPad>) needs { GameController, Haptics } {
+    if m.polls % SCAN_EVERY == 0 { mac_scan(mut m) }
+    m.polls += 1
+    for p in m.pads {
+        out.push(pad.RawPad { id: p.id, family: p.family, can_rumble: p.haptics is .Some(_), state: read_elements(p.elements) })
+    }
+}
+
+/// Makes `m.pads` match the controllers that are connected now.
+priv fn mac_scan(mut m: MacPads) needs { GameController, Haptics } {
+    let pool = GameController.pool_push()
+    defer GameController.pool_pop(pool)
+    let found: Vec<Obj> = []
+    if GameController.controllers(GameController.controller_class()) is .Some(list) {
+        for i in 0..GameController.count(list) { found.push(GameController.item(list, i)) }
+    }
+    let i: u64 = 0
+    while i < m.pads.len() {
+        let here = m.pads[i].controller
+        if (found.find_index { o => o.raw == here.raw }) is .Some(_) { i += 1 } else { m.drop_at(i) }
+    }
+    for c in found {
+        if (m.pads.find_index { p => p.controller.raw == c.raw }) is .None { mac_adopt(mut m, c) }
+    }
+}
+
+/// Starts tracking `controller`. One without the usual sticks and buttons, such as a TV remote, is
+/// left out.
+priv fn mac_adopt(mut m: MacPads, controller: Obj) needs { GameController } {
+    let .Some(gamepad) = GameController.extended_gamepad(controller) else { return }
+    let category = text(GameController.product_category(controller))
+    let vendor = text(GameController.vendor_name(controller))
+    let by_category = pad.Family.from_name(category)
+    let haptics: Option<Obj> = if GameController.haptics(controller) is .Some(h) { .Some(GameController.retain(h)) } else { .None }
+    m.pads.push(MacPad {
+        id: m.next_id
+        controller: GameController.retain(controller)
+        elements: Elements.of(gamepad)
+        family: if by_category == .Other { pad.Family.from_name(vendor) } else { by_category }
+        name: if vendor.is_empty() { category } else { vendor }
+        haptics
+        strong: Motor {}
+        weak: Motor {}
+    })
+    m.next_id += 1
+}
+
+priv fn MacPads.drop_at(mut m: MacPads, i: u64) needs { GameController, Haptics } {
+    motor_close(mut m.pads[i].strong)
+    motor_close(mut m.pads[i].weak)
+    if m.pads[i].haptics is .Some(h) { GameController.release(h) }
+    GameController.release(m.pads[i].controller)
+    let _ = try m.pads.remove(i)
+}
+
+priv fn mac_close(mut m: MacPads) needs { GameController, Haptics } {
+    while m.pads.len() > 0 { m.drop_at(m.pads.len() - 1) }
+}
+
+priv fn mac_name(m: MacPads, id: u32) -> str {
+    for p in m.pads { if p.id == id { return p.name.clone() } }
+    ""
+}
+
+/// A copy of an `NSString`, or "" for nil.
+priv fn text(s: Option<Obj>) -> str needs { GameController } {
+    if s is .Some(o) && GameController.utf8(o) is .Some(c) { c.to_str() ?? "" } else { "" }
+}
