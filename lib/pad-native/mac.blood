@@ -137,7 +137,7 @@ priv fn MacPads.drop_at(mut m: MacPads, i: u64) needs { GameController, Haptics 
     motor_close(mut m.pads[i].weak)
     if m.pads[i].haptics is .Some(h) { GameController.release(h) }
     GameController.release(m.pads[i].controller)
-    let _ = try m.pads.remove(i)
+    m.pads.remove(i) ?? { return }
 }
 
 priv fn mac_close(mut m: MacPads) needs { GameController, Haptics } {

@@ -1,0 +1,28 @@
+/// The text padprint shows.
+namespace padprint
+
+/// `v` with a sign and two decimals, always 5 characters wide for values under 10.
+pub fn signed(v: f32) -> str {
+    let hundredths = (v * 100.0 + (if v < 0.0 { -0.5 } else { 0.5 })).to_i64()
+    let size = (if hundredths < 0 { -hundredths } else { hundredths }).to_u64()
+    let sign = if hundredths < 0 { "-" } else { "+" }
+    let small = size % 100
+    let pad = if small < 10 { "0" } else { "" }
+    "$sign${size / 100}.$pad$small"
+}
+
+/// The labels of the held buttons, such as "Cross L1".
+pub fn held(p: pad.Pad) -> str {
+    std.text.join([p.label(b) for b in pad.ALL_BUTTONS if p.is_down(b)], " ")
+}
+
+/// The family in words.
+pub fn family_name(f: pad.Family) -> str {
+    match f { .Xbox => "Xbox", .PlayStation => "PlayStation", .SwitchPro => "Switch Pro", .Other => "other" }
+}
+
+/// One line for one pad.
+pub fn describe(p: pad.Pad) -> str {
+    let s = p.state
+    "#${p.id} L ${signed(s.left.x)} ${signed(s.left.y)}  R ${signed(s.right.x)} ${signed(s.right.y)}  triggers ${signed(s.left_trigger)} ${signed(s.right_trigger)}  ${held(p)}"
+}

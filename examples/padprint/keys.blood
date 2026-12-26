@@ -1,0 +1,33 @@
+/// Reads single keys without waiting for them.
+namespace padprint
+
+/// `struct pollfd`, 8 bytes.
+@repr(C)
+@derive(Copy)
+struct PollFd { fd: i32 = 0, events: i16 = 1, revents: i16 = 0 }
+
+@target(os: "macos", os: "linux")
+pub extern service Posix {
+    priv fn poll(mut fds: PollFd, count: u64, ms: i32) -> i32 = "poll";
+    priv fn read(fd: i32, mut byte: u8, count: u64) -> i64 = "read";
+}
+
+/// The C runtime's console calls.
+@target(os: "windows")
+pub extern service Console {
+    priv fn has_key() -> i32 = "_kbhit";
+    priv fn get_key() -> i32 = "_getch";
+}
+
+/// The next typed key, or `.None` when there is none yet. Also `.None` at the end of the input.
+pub fn next_key() -> Option<u8> needs { Posix, Console } {
+    if std.os.target() is .Windows {
+        if Console.has_key() != 0 { return .Some(Console.get_key().to_u8()) }
+    }
+    if std.os.target() is .MacOs | .Linux {
+        let fds = PollFd {}
+        let byte: u8 = 0
+        if Posix.poll(mut fds, 1, 0) > 0 && Posix.read(0, mut byte, 1) == 1 { return .Some(byte) }
+    }
+    .None
+}

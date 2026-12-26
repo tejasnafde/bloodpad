@@ -1,0 +1,119 @@
+namespace padprint
+
+priv const HELP: str = """
+padprint [--demo] [--frames N]
+
+Prints each controller's sticks, triggers and buttons as they change.
+  r          rumble the pad in use for half a second
+  q          quit (Ctrl+C works too)
+  --demo     use a scripted pad, so no controller is needed
+  --frames N stop after N frames, at about 60 a second
+
+"""
+
+@derive(Copy)
+priv struct Options { demo: bool = false, frames: u64 = 0, help: bool = false }
+
+priv fn read_options(args: Vec<str>) -> Options {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--demo" { o.demo = true }
+        else if args[i] == "--frames" && i + 1 < args.len() {
+            i += 1
+            o.frames = std.num.parse_u64(args[i]) ?? 0
+            if o.frames == 0 { o.help = true }
+        } else { o.help = true }
+        i += 1
+    }
+    o
+}
+
+/// A scripted pad that connects, moves its sticks, presses some buttons and goes away.
+priv fn demo() -> Vec<Vec<pad.RawPad>> {
+    let frames: Vec<Vec<pad.RawPad>> = [[], []]
+    for i in 0..60 {
+        let t = i.to_f32() / 60.0
+        let buttons = pad.Buttons {}.with(.South, i % 20 > 10).with(.LeftShoulder, i > 30)
+        frames.push([pad.RawPad {
+            id: 1, family: .PlayStation, can_rumble: true
+            state: pad.PadState { left: pad.Stick { x: t * 2.0 - 1.0, y: 0.3 }, right_trigger: t, buttons }
+        }])
+    }
+    frames.push([])
+    frames
+}
+
+/// Runs until `q`, Ctrl+C or the frame limit. Returns whether any pad was seen.
+priv fn watch(frames: u64) -> bool needs { pad.Source, pad.native.GameController, Posix, Console, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let hub = pad.Hub.new(pad.Tuning {})
+    let shown = ""
+    let seen = false
+    let frame: u64 = 0
+    while frames == 0 || frame < frames {
+        frame += 1
+        pad.native.pump()
+        let now = std.sys.Clock.now() / 1000000
+        hub.update(now)
+        for e in hub.events() {
+            match e {
+                .Connected { id } => {
+                    seen = true
+                    if hub.find(id) is .Some(p) {
+                        std.sys.Stdio.write_out("connected #$id: ${pad.Source.name(id)} (${family_name(p.family)}, ${if p.can_rumble { "can rumble" } else { "no rumble" }})\r\n")?
+                    }
+                }
+                .Disconnected { id } => std.sys.Stdio.write_out("disconnected #$id\r\n")?,
+            }
+        }
+        for p in hub.pads() {
+            for b in pad.ALL_BUTTONS {
+                if p.pressed(b) { std.sys.Stdio.write_out("#${p.id} pressed ${p.label(b)}\r\n")? }
+            }
+        }
+        // Print the pad in use only when its line changed, so the output can also go to a file.
+        if hub.active() is .Some(p) {
+            let line = describe(p)
+            if line != shown {
+                std.sys.Stdio.write_out("$line\r\n")?
+                shown = line
+            }
+        }
+        // 113 is q, 3 is Ctrl+C and 114 is r.
+        match next_key() {
+            .Some(113) | .Some(3) => return seen,
+            .Some(114) => {
+                let sent = if hub.active() is .Some(p) { hub.rumble(p.id, 0.8, 0.5, 500, now) } else { false }
+                std.sys.Stdio.write_out(if sent { "rumble sent\r\n" } else { "no pad here can rumble\r\n" })?
+            }
+            _ => {}
+        }
+        std.sys.Clock.sleep(std.time.millis(16))
+    }
+    seen
+}
+
+/// Exits with 0 whether or not a pad was found.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Tty } fails { std.sys.IoError } {
+    let options = read_options(std.os.args())
+    if options.help {
+        std.sys.Stdio.write_out(HELP)?
+        return 2
+    }
+    std.sys.Stdio.write_out("padprint: r rumbles, q quits\n")?
+    // Without a terminal there are no keys to read, and the program still works.
+    let stdin = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move stdin) }
+    let mode = try std.sys.Tty.raw_mode(stdin)
+    defer { if mode is .Ok(m) { let _ = try std.sys.Tty.restore(stdin, m) } }
+    provide { pad.native.System, Posix, Console } {
+        let seen = if options.demo {
+            provide { pad.Scripted(demo()) } { watch(options.frames)? }
+        } else {
+            pad.native.read_in_background(true)
+            provide { pad.native.Live } { watch(options.frames)? }
+        }
+        if !seen { std.sys.Stdio.write_out("no controller was found\r\n")? }
+    }
+    0
+}

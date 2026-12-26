@@ -1,0 +1,12 @@
+/// Prints every pad's sticks, triggers and buttons as they change, and has a rumble test key.
+Package {
+    name: "padprint"
+    version: "0.1.0"
+    entry: "padprint.main"
+    caps: [.Stdio, .Clock, .Env, .Tty]
+    deps: [
+        Dep { name: "pad" }
+        Dep { name: "pad.native", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["_getch", "_kbhit", "poll", "read"] }
+}

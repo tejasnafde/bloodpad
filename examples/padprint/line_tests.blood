@@ -1,0 +1,24 @@
+namespace padprint
+
+test "numbers keep their width and sign" {
+    assert signed(0.0) == "+0.00" && signed(-1.0) == "-1.00"
+    assert signed(0.056) == "+0.06" && signed(-0.05) == "-0.05" && signed(1.0) == "+1.00"
+}
+
+test "a pad line names the held buttons in the pad's own words" {
+    let state = pad.PadState { left: pad.Stick { x: 1.0, y: 0.0 }, buttons: pad.Buttons.of([.South, .LeftShoulder]) }
+    provide { pad.Scripted([[pad.RawPad { id: 7, family: .PlayStation, state }]]) } {
+        let hub = pad.Hub.new(pad.Tuning {})
+        hub.update(0)
+        if hub.active() is .Some(p) {
+            assert describe(p) == "#7 L +1.00 +0.00  R +0.00 +0.00  triggers +0.00 +0.00  Cross L1"
+        } else { assert false }
+    }
+}
+
+test "options are read, and unknown ones ask for help" {
+    let o = read_options(["--demo", "--frames", "12"])
+    assert o.demo && o.frames == 12 && !o.help
+    assert read_options(["--frames", "x"]).help
+    assert read_options(["--what"]).help
+}
