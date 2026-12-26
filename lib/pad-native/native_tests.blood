@@ -102,11 +102,12 @@ test "a rumble pattern can be made without a pad" {
     provide { GameController, Haptics } {
         let pool = GameController.pool_push()
         defer GameController.pool_pop(pool)
-        let .Some(short) = buzz(0.5, 0.2) else { assert false; return }
-        GameController.release(short)
-        // Longer than CoreHaptics allows, so it is cut to the limit.
-        let .Some(long) = buzz(1.0, 99.0) else { assert false; return }
-        GameController.release(long)
+        // The second is longer than CoreHaptics allows, so it is cut to the limit.
+        for seconds in [0.2f64, 99.0] {
+            let made = buzz(0.5, seconds)
+            assert made is .Some(_)
+            if made is .Some(p) { GameController.release(p) }
+        }
     }
 }
 
