@@ -1,12 +1,16 @@
 # bloodpad
 
+[![CI](https://github.com/tejasnafde/bloodpad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tejasnafde/bloodpad/actions/workflows/ci.yml)
+
 Game controller input for the [Blood](https://github.com/anomalyco/blood) language: sticks, triggers, buttons, hot plug and rumble on macOS and Windows, and a scripted pad for tests.
 
 It is written only in Blood. There is no C or Objective-C to compile.
 
 ## Status
 
-Early work, for Blood 0.0.23. **No real controller has been used with it yet**, on either system. Reports are welcome.
+Early work, for Blood 0.0.23. **Nobody has pressed a button or moved a stick on a real controller with it yet**, on either system. Reports are welcome.
+
+One real pad was seen at rest, on a Windows 11 laptop on 2026-12-30. It was a generic USB pad (0079:0006), which XInput does not see by itself, so [bloodmap](https://github.com/tejasnafde/bloodmap) presented it as a virtual Xbox pad. The `padprint` that CI built ran for 300 frames. It reported `XInput pad 1 (Xbox, can rumble)`, sticks and triggers at 0.00, and no buttons.
 
 | | macOS | Windows |
 |---|---|---|
@@ -14,6 +18,7 @@ Early work, for Blood 0.0.23. **No real controller has been used with it yet**, 
 | Pads it should find | Xbox, PlayStation, Switch Pro and MFi, wired or Bluetooth, as far as macOS supports them | Xbox pads and pads that act like one |
 | Runs and stays quiet with no pad | Checked on macOS 27 | Checked on a Windows Server 2025 runner |
 | Sticks, triggers and buttons | Checked with Apple's in-memory controller, through the same calls | Conversion checked with made-up readings |
+| Finds a connected pad | Not checked | Checked with one pad at rest, through bloodmap |
 | Hot plug | Not checked | Not checked |
 | Rumble | The pattern is accepted by CoreHaptics; no motor has run | Not checked |
 | PlayStation and Switch pads | Not checked | Not supported by XInput |
@@ -22,12 +27,14 @@ The core (deadzones, curves, button edges, labels, choosing the active pad) has 
 
 ## Install
 
-There is no package registry for Blood. Add both packages from Git, with a full commit SHA from this repository:
+There is no package registry for Blood. Add both packages from Git, at the tag of a [release](https://github.com/tejasnafde/bloodpad/releases):
 
 ```sh
-blood pkg add github:tejasnafde/bloodpad@COMMIT_SHA --path lib/pad --name pad
-blood pkg add github:tejasnafde/bloodpad@COMMIT_SHA --path lib/pad-native --name pad.native --allow-ffi
+blood pkg add github:tejasnafde/bloodpad@v0.1.0 --path lib/pad --name pad
+blood pkg add github:tejasnafde/bloodpad@v0.1.0 --path lib/pad-native --name pad.native --allow-ffi
 ```
+
+`package.lock` then records the exact commit. A full 40 character commit SHA works in place of the tag.
 
 `pad` alone is enough for code that only reads a `pad.Hub`, and for tests.
 
@@ -154,7 +161,7 @@ blood test
 blood lint
 ```
 
-[AGENTS.md](AGENTS.md) has the layout and the traps.
+[CONTRIBUTING.md](CONTRIBUTING.md) says what CI checks and what to run yourself. [AGENTS.md](AGENTS.md) has the layout and the traps.
 
 ## Licence and credits
 

@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as the README says
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Steps to repeat it, with the full error text. Leave out anything private.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 x64, or macOS 27 on Apple silicon
+    validations:
+      required: true
+  - type: input
+    id: blood
+    attributes:
+      label: Blood version
+      description: What `blood --version` prints. Only 0.0.23 is supported.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit of bloodpad
+    validations:
+      required: true
+  - type: input
+    id: controller
+    attributes:
+      label: Controller model
+      description: Also say if it is wired or Bluetooth, and if a tool such as Steam Input is running. Write "none" if no controller is involved.
+      placeholder: Xbox Series pad, Bluetooth
+    validations:
+      required: true
